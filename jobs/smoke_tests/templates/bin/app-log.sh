@@ -74,14 +74,23 @@ DIFFER_SMOKE_ID=$(LC_ALL=C; cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 32 |
 JSON_MSG_SMOKE_ID=$(LC_ALL=C; cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 32 | head -n 1)
 JSON_AND_MESSAGE_SMOKE_ID=$(LC_ALL=C; cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 32 | head -n 1)
 PLAIN_MSG_SMOKE_ID=$(LC_ALL=C; cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 32 | head -n 1)
+PLAIN_FIELD_MSG_SMOKE_ID=$(LC_ALL=C; cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 32 | head -n 1)
+TRAILING_TEXT_SMOKE_ID=$(LC_ALL=C; cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 32 | head -n 1)
+MALFORMED_JSON_SMOKE_ID=$(LC_ALL=C; cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 32 | head -n 1)
 org_value="c9b54579-7056-46c3-9870-334330e9be75"
 space_value="5db8fd06-ac53-4ed0-a224-b0bad2e463d2"
 
-# 4 app-log JSON shapes, to cover @message handling in app-logmessage-app.conf:
+# 7 app-log JSON shapes, to cover @message handling in app-logmessage-app.conf:
 #   1. NORMAL JSON       -- no message/msg key; @message stays the raw JSON.
 #   2. JSON + NESTED MSG -- "msg" is a nested object; @message becomes valid JSON.
 #   3. JSON + MESSAGE    -- structured fields + a "message" key together.
 #   4. JUST MESSAGE      -- only a "message" key (the customer-reported shape).
+#   5. JUST MSG (string) -- only a "msg" key holding a plain string.
+#   6. JSON + TRAILING   -- a JSON object followed by free text; @message
+#                            becomes the trailing text, msg/message stays in app.*.
+#   7. MALFORMED JSON    -- an unbalanced leading "{"; left untouched, tagged.
+
+
 
 # Expected http.* values after app-logmessage-app.conf's [app]->[http] renames.
 method_value="GET"
@@ -120,6 +129,21 @@ plain_msg_text_value="hello smoke test message"
 PLAIN_MSG_MSG="{\"smoke-id\":\"${PLAIN_MSG_SMOKE_ID}\",\"message\":\"${plain_msg_text_value}\",\"level\":\"info\"}"
 PLAIN_MSG_LOG="1090 <14>1 $(date -u +'%Y-%m-%dT%H:%M:%SZ') 0.0.0.0 d20d2020-d200-d200-d200-d20d20d20d20 [SMOKE/TEST/ERRAND/0] - [tags@47450 app_id=\"8675309e-f567-4d58-9649-ba24fad5344c\" app_name=\"smoke_tests\" organization_id=\"${org_value}\" organization_name=\"smoke-tests\" job=\"smoke_tests\" space_id=\"${space_value}\" space_name=\"app\" source_type=\"APP/PROC/WEB\"] ${PLAIN_MSG_MSG}"
 
+# TEST 5 -- JUST MSG (plain string)
+plain_field_msg_text_value="jason rocks"
+PLAIN_FIELD_MSG_MSG="{\"smoke-id\":\"${PLAIN_FIELD_MSG_SMOKE_ID}\",\"msg\":\"${plain_field_msg_text_value}\"}"
+PLAIN_FIELD_MSG_LOG="1090 <14>1 $(date -u +'%Y-%m-%dT%H:%M:%SZ') 0.0.0.0 d20d2020-d200-d200-d200-d20d20d20d20 [SMOKE/TEST/ERRAND/0] - [tags@47450 app_id=\"8675309e-f567-4d58-9649-ba24fad5344c\" app_name=\"smoke_tests\" organization_id=\"${org_value}\" organization_name=\"smoke-tests\" job=\"smoke_tests\" space_id=\"${space_value}\" space_name=\"app\" source_type=\"APP/PROC/WEB\"] ${PLAIN_FIELD_MSG_MSG}"
+
+# TEST 6 -- JSON + TRAILING TEXT: {"msg":"apple"} Jason rocks -> @message="Jason rocks", app.msg="apple"
+trailing_text_msg_value="apple"
+trailing_text_trailing_value="Jason rocks"
+TRAILING_TEXT_MSG="{\"smoke-id\":\"${TRAILING_TEXT_SMOKE_ID}\",\"msg\":\"${trailing_text_msg_value}\"} ${trailing_text_trailing_value}"
+TRAILING_TEXT_LOG="1090 <14>1 $(date -u +'%Y-%m-%dT%H:%M:%SZ') 0.0.0.0 d20d2020-d200-d200-d200-d20d20d20d20 [SMOKE/TEST/ERRAND/0] - [tags@47450 app_id=\"8675309e-f567-4d58-9649-ba24fad5344c\" app_name=\"smoke_tests\" organization_id=\"${org_value}\" organization_name=\"smoke-tests\" job=\"smoke_tests\" space_id=\"${space_value}\" space_name=\"app\" source_type=\"APP/PROC/WEB\"] ${TRAILING_TEXT_MSG}"
+
+# TEST 7 -- MALFORMED JSON (unbalanced brace): left untouched, tagged unknown_msg_format.
+MALFORMED_JSON_MSG="{\"smoke-id\":\"${MALFORMED_JSON_SMOKE_ID}\",\"msg\":\"apple\""
+MALFORMED_JSON_LOG="1090 <14>1 $(date -u +'%Y-%m-%dT%H:%M:%SZ') 0.0.0.0 d20d2020-d200-d200-d200-d20d20d20d20 [SMOKE/TEST/ERRAND/0] - [tags@47450 app_id=\"8675309e-f567-4d58-9649-ba24fad5344c\" app_name=\"smoke_tests\" organization_id=\"${org_value}\" organization_name=\"smoke-tests\" job=\"smoke_tests\" space_id=\"${space_value}\" space_name=\"app\" source_type=\"APP/PROC/WEB\"] ${MALFORMED_JSON_MSG}"
+
 <% if p('smoke_tests.tls.use_tls') %>
 INGEST="openssl s_client -cert $JOB_DIR/config/ssl/ingestor.crt -key $JOB_DIR/config/ssl/ingestor.key -CAfile ${JOB_DIR}/config/ssl/opensearch.ca -connect $INGESTOR_HOST:$INGESTOR_PORT"
 <% else %>
@@ -146,18 +170,34 @@ echo "$JSON_AND_MESSAGE_LOG" | $INGEST > /dev/null
 echo "SENDING PLAIN MSG LOG :$PLAIN_MSG_LOG"
 echo "$PLAIN_MSG_LOG" | $INGEST > /dev/null
 
+# Send the plain field msg log at the same time.
+echo "SENDING PLAIN FIELD MSG LOG :$PLAIN_FIELD_MSG_LOG"
+echo "$PLAIN_FIELD_MSG_LOG" | $INGEST > /dev/null
+
+# Send the trailing text log at the same time.
+echo "SENDING TRAILING TEXT LOG :$TRAILING_TEXT_LOG"
+echo "$TRAILING_TEXT_LOG" | $INGEST > /dev/null
+
+# Send the malformed json log at the same time.
+echo "SENDING MALFORMED JSON LOG :$MALFORMED_JSON_LOG"
+echo "$MALFORMED_JSON_LOG" | $INGEST > /dev/null
+
 # Polling configuration
 TRIES=${1:-300}  # Default to 300 seconds if not specified
 SLEEP=5
 
-# Poll once for all 5 documents instead of waiting on each one in sequence.
+# Poll once for all 8 documents instead of waiting on each one in sequence.
 found_main=0
 found_differ=0
 found_json_msg=0
 found_json_and_message=0
 found_plain_msg=0
+found_plain_field_msg=0
+found_trailing_text=0
+found_malformed_json=0
 
-echo -n "Polling for $TRIES seconds for all 5 app-log documents"
+echo -n "Polling for $TRIES seconds for all 8 app-log documents"
+
 
 while [ $TRIES -gt 0 ]; do
   if [ "$found_main" -eq 0 ]; then
@@ -215,9 +255,43 @@ while [ $TRIES -gt 0 ]; do
     fi
   fi
 
-  if [ "$found_main" -eq 1 ] && [ "$found_differ" -eq 1 ] && [ "$found_json_msg" -eq 1 ] && [ "$found_json_and_message" -eq 1 ] && [ "$found_plain_msg" -eq 1 ]; then
+  if [ "$found_plain_field_msg" -eq 0 ]; then
+    plain_field_msg_result=$(curl --key ${JOB_DIR}/config/ssl/smoketest.key \
+      --cert ${JOB_DIR}/config/ssl/smoketest.crt  \
+      --cacert ${JOB_DIR}/config/ssl/opensearch.ca \
+      -s $MASTER_URL/_search?q=$PLAIN_FIELD_MSG_SMOKE_ID)
+    if [[ $plain_field_msg_result == *"$PLAIN_FIELD_MSG_SMOKE_ID"* ]]; then
+      found_plain_field_msg=1
+      echo -e "\nSUCCESS: Found plain field msg log containing $PLAIN_FIELD_MSG_SMOKE_ID"
+    fi
+  fi
+
+  if [ "$found_trailing_text" -eq 0 ]; then
+    trailing_text_result=$(curl --key ${JOB_DIR}/config/ssl/smoketest.key \
+      --cert ${JOB_DIR}/config/ssl/smoketest.crt  \
+      --cacert ${JOB_DIR}/config/ssl/opensearch.ca \
+      -s $MASTER_URL/_search?q=$TRAILING_TEXT_SMOKE_ID)
+    if [[ $trailing_text_result == *"$TRAILING_TEXT_SMOKE_ID"* ]]; then
+      found_trailing_text=1
+      echo -e "\nSUCCESS: Found trailing text log containing $TRAILING_TEXT_SMOKE_ID"
+    fi
+  fi
+
+  if [ "$found_malformed_json" -eq 0 ]; then
+    malformed_json_result=$(curl --key ${JOB_DIR}/config/ssl/smoketest.key \
+      --cert ${JOB_DIR}/config/ssl/smoketest.crt  \
+      --cacert ${JOB_DIR}/config/ssl/opensearch.ca \
+      -s $MASTER_URL/_search?q=$MALFORMED_JSON_SMOKE_ID)
+    if [[ $malformed_json_result == *"$MALFORMED_JSON_SMOKE_ID"* ]]; then
+      found_malformed_json=1
+      echo -e "\nSUCCESS: Found malformed json log containing $MALFORMED_JSON_SMOKE_ID"
+    fi
+  fi
+
+  if [ "$found_main" -eq 1 ] && [ "$found_differ" -eq 1 ] && [ "$found_json_msg" -eq 1 ] && [ "$found_json_and_message" -eq 1 ] && [ "$found_plain_msg" -eq 1 ] && [ "$found_plain_field_msg" -eq 1 ] && [ "$found_trailing_text" -eq 1 ] && [ "$found_malformed_json" -eq 1 ]; then
     break
   fi
+
 
   sleep $SLEEP
   echo -n "."
@@ -460,11 +534,104 @@ else
   errors=$((errors + 1))
 fi
 
+# TEST 5 -- JUST MSG (plain string): @message should be exactly the msg text,
+# with no serialization and no app_message_object_serialized tag (that path
+# is only for nested objects, see TEST 2).
+if [ "$found_plain_field_msg" -eq 1 ]; then
+  plain_field_msg_message_opensearch=$(echo "$plain_field_msg_result" | jq -r '.hits.hits[0]._source["@message"] // "null"')
+  plain_field_msg_message_type=$(echo "$plain_field_msg_result" | jq -r '.hits.hits[0]._source["@message"] | type')
+  plain_field_msg_tags=$(echo "$plain_field_msg_result" | jq -r '.hits.hits[0]._source["tags"] // [] | join(",")')
+
+  if [[ "$plain_field_msg_message_type" == "string" ]]; then
+    echo "SUCCESS: plain field msg log @message is a scalar string, not an array."
+  else
+    echo "ERROR: plain field msg log @message is type '$plain_field_msg_message_type', expected 'string'."
+    errors=$((errors + 1))
+  fi
+
+  if [[ "$plain_field_msg_message_opensearch" == "$plain_field_msg_text_value" ]]; then
+    echo "SUCCESS: plain field msg log @message matches expected text exactly: '$plain_field_msg_text_value'."
+  else
+    echo "ERROR: plain field msg log @message mismatch. Expected exactly '$plain_field_msg_text_value', got '$plain_field_msg_message_opensearch'."
+    errors=$((errors + 1))
+  fi
+
+  if [[ "$plain_field_msg_tags" != *"app_message_object_serialized"* ]]; then
+    echo "SUCCESS: plain field msg log was not tagged app_message_object_serialized (msg was a plain string, not an object)."
+  else
+    echo "ERROR: plain field msg log was unexpectedly tagged app_message_object_serialized for a plain-string msg."
+    errors=$((errors + 1))
+  fi
+else
+  echo "ERROR: could not find plain field msg log containing: $PLAIN_FIELD_MSG_SMOKE_ID"
+  errors=$((errors + 1))
+fi
+
+# TEST 6 -- JSON + TRAILING TEXT: {"msg":"apple"} Jason rocks
+# -> @message should be exactly the trailing text ("Jason rocks"), and
+# app.msg should still hold "apple" (not promoted/removed, since there
+# was trailing text to use for @message instead).
+if [ "$found_trailing_text" -eq 1 ]; then
+  trailing_text_message_opensearch=$(echo "$trailing_text_result" | jq -r '.hits.hits[0]._source["@message"] // "null"')
+  trailing_text_message_type=$(echo "$trailing_text_result" | jq -r '.hits.hits[0]._source["@message"] | type')
+  trailing_text_app_msg_opensearch=$(echo "$trailing_text_result" | jq -r '.hits.hits[0]._source["app"]["msg"] // "null"')
+
+  if [[ "$trailing_text_message_type" == "string" ]]; then
+    echo "SUCCESS: trailing text log @message is a scalar string, not an array."
+  else
+    echo "ERROR: trailing text log @message is type '$trailing_text_message_type', expected 'string'."
+    errors=$((errors + 1))
+  fi
+
+  if [[ "$trailing_text_message_opensearch" == "$trailing_text_trailing_value" ]]; then
+    echo "SUCCESS: trailing text log @message matches expected trailing text exactly: '$trailing_text_trailing_value'."
+  else
+    echo "ERROR: trailing text log @message mismatch. Expected exactly '$trailing_text_trailing_value', got '$trailing_text_message_opensearch'."
+    errors=$((errors + 1))
+  fi
+
+  if [[ "$trailing_text_app_msg_opensearch" == "$trailing_text_msg_value" ]]; then
+    echo "SUCCESS: trailing text log app.msg still holds '$trailing_text_msg_value' (not promoted/removed)."
+  else
+    echo "ERROR: trailing text log app.msg mismatch. Expected '$trailing_text_msg_value', got '$trailing_text_app_msg_opensearch'."
+    errors=$((errors + 1))
+  fi
+else
+  echo "ERROR: could not find trailing text log containing: $TRAILING_TEXT_SMOKE_ID"
+  errors=$((errors + 1))
+fi
+
+# TEST 7 -- MALFORMED JSON (unbalanced brace): the leading "{" never closes,
+# so parsing should fail cleanly -- @message stays the full raw line
+# untouched, and the event is tagged unknown_msg_format (not left
+# half-parsed or crashing the pipeline).
+if [ "$found_malformed_json" -eq 1 ]; then
+  malformed_json_message_opensearch=$(echo "$malformed_json_result" | jq -r '.hits.hits[0]._source["@message"] // "null"')
+  malformed_json_tags=$(echo "$malformed_json_result" | jq -r '.hits.hits[0]._source["tags"] // [] | join(",")')
+
+  if [[ "$malformed_json_message_opensearch" == "$MALFORMED_JSON_MSG" ]]; then
+    echo "SUCCESS: malformed json log @message is left as the full untouched raw line."
+  else
+    echo "ERROR: malformed json log @message mismatch. Expected the raw line '$MALFORMED_JSON_MSG', got '$malformed_json_message_opensearch'."
+    errors=$((errors + 1))
+  fi
+
+  if [[ "$malformed_json_tags" == *"unknown_msg_format"* ]]; then
+    echo "SUCCESS: malformed json log was tagged unknown_msg_format."
+  else
+    echo "ERROR: malformed json log was not tagged unknown_msg_format. Tags: '$malformed_json_tags'."
+    errors=$((errors + 1))
+  fi
+else
+  echo "ERROR: could not find malformed json log containing: $MALFORMED_JSON_SMOKE_ID"
+  errors=$((errors + 1))
+fi
+
 if [[ $errors -eq 0 ]]; then
-  echo "SUCCESS: App Log contains all expected http.* fields across all 4 JSON shapes."
+  echo "SUCCESS: App Log contains all expected http.* fields across all 7 JSON shapes."
   exit 0
 else
-  echo "ERROR: App Log failed $errors validation(s) across all 4 JSON shapes."
+  echo "ERROR: App Log failed $errors validation(s) across all 7 JSON shapes."
 
   exit 1
 fi
