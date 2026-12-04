@@ -161,7 +161,7 @@ fi
 # =============================================================================
 
 # Polling configuration
-TRIES=${1:-300}  # Default to 300 seconds if not specified
+TRIES=${1:-420}  # Default to 420 seconds (7 minutes) if not specified
 SLEEP=5
 
 echo -n "Polling for $TRIES seconds"
