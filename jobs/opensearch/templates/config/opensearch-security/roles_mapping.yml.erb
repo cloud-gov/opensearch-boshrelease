@@ -50,10 +50,11 @@ reports_full_access:
   backend_roles:
   - "user"
   hosts: []
-  users: []
+  users:
+  - "admin.opensearch.internal"
   and_backend_roles: []
-  description: "CF users with report access"
-
+  description: "CF users with report access.
+  
 readall:
   reserved: false
   users:
