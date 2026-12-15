@@ -224,7 +224,42 @@ apply_ism_policy() {
 #
 # wait for opensearch availability
 #
-until curl -f ${KEY} ${CERT} ${CA} -H "${AUTH_HEADER}" "${URL}/_cluster/health?wait_for_status=yellow&timeout=10m"; do :; done
+# Bounded, logged retry: bail out immediately on a real 4xx/5xx response
+# (those won't fix themselves on retry) and bail after WAIT_MAX_ATTEMPTS if
+# OpenSearch never becomes reachable, instead of looping silently forever.
+echo "--- Waiting for OpenSearch availability"
+WAIT_MAX_ATTEMPTS=60
+WAIT_RETRY_DELAY=10
+HEALTH_RESPONSE="${DATA_DIR}/opensearch_config-health.txt"
+attempt=1
+while true; do
+  set +e
+  HTTP_CODE=$(curl -s -o "${HEALTH_RESPONSE}" -w '%{http_code}' --connect-timeout 10 \
+    ${CA} ${CERT} ${KEY} -H "${AUTH_HEADER}" \
+    "${URL}/_cluster/health?wait_for_status=yellow&timeout=10m")
+  CURL_EXIT=$?
+  set -e
+
+  if [ "$CURL_EXIT" -eq 0 ] && [ "$HTTP_CODE" = "200" ]; then
+    echo "OpenSearch is available (HTTP ${HTTP_CODE})"
+    break
+  fi
+
+  if [ "$CURL_EXIT" -eq 0 ] && [[ "$HTTP_CODE" =~ ^(4|5)[0-9][0-9]$ ]]; then
+    echo "ERROR: OpenSearch cluster health check returned HTTP ${HTTP_CODE}; not retrying." >&2
+    cat "${HEALTH_RESPONSE}" >&2
+    exit "$HTTP_CODE"
+  fi
+
+  if [ "$attempt" -ge "$WAIT_MAX_ATTEMPTS" ]; then
+    echo "ERROR: OpenSearch did not become available after ${WAIT_MAX_ATTEMPTS} attempts (last curl exit=${CURL_EXIT}, http=${HTTP_CODE:-none})." >&2
+    exit 1
+  fi
+
+  echo "OpenSearch not ready yet (attempt ${attempt}/${WAIT_MAX_ATTEMPTS}, curl exit=${CURL_EXIT}, http=${HTTP_CODE:-none}); retrying in ${WAIT_RETRY_DELAY}s..."
+  attempt=$((attempt + 1))
+  sleep "$WAIT_RETRY_DELAY"
+done
 
 echo "--- Component Templates"
 <%= put_to_es('_component_template', p('opensearch_config.component_templates')) %>
