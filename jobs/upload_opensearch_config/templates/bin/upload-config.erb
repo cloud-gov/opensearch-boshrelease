@@ -265,6 +265,7 @@ echo "--- Creating ISM policy"
     fi
   <% end %>
 <% end %>
+
 echo "--- Creating Reporting indexes"
 curl -XGET ${CA} ${CERT} ${KEY} -H "${AUTH_HEADER}" ${BASEURL}/_plugins/_reports/definitions
 curl -XGET ${CA} ${CERT} ${KEY} -H "${AUTH_HEADER}" ${BASEURL}/_plugins/_reports/instances
