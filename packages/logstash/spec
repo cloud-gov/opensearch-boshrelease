@@ -13,3 +13,4 @@ files:
   - logstash/logstash-input-tcp-7.0.1.zip
   - logstash/logstash-output-syslog-3.0.5.zip
   - logstash/logstash-output-opensearch-2.1.1.zip
+  - logstash-input-s3-sns-sqs-2.2.4.zip

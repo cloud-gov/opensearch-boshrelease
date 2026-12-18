@@ -146,6 +146,10 @@ jq-linux-amd64-1.8.1.tar.gz:
   size: 995911
   object_id: fa239437-7080-45f1-6e31-3fa88414b51d
   sha: sha256:bf735e7e23ac7718779966591536a2146b3562349eb2ab85f39724290d9f46a1
+logstash-input-s3-sns-sqs-2.2.4.zip:
+  size: 2144336
+  object_id: 2731211a-e980-48aa-4157-2aa6bd13b0f3
+  sha: sha256:5405fed39b83725ffb0fd0866f1d7f6fb0ec585801a5b71113dbdcfca73c3ad9
 logstash/logstash-9.3.3-linux-x86_64.tar.gz:
   size: 469560444
   object_id: 79e10d4a-ee86-400f-4607-14f24259603d
