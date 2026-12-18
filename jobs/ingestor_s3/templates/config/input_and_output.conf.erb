@@ -1,5 +1,24 @@
 input
 {
+  <%
+    # When logstash_ingestor.s3.queue is set, consume S3 ObjectCreated
+    # notifications via SQS instead of polling the bucket with ListObjectsV2.
+    # See docs/decisions/0002-adopt-sqs-notification-driven-s3-ingestion.md.
+  %>
+  <% if_p("logstash_ingestor.s3.queue") do |queue| %>
+  s3snssqs {
+    queue => "<%= queue %>"
+    from_sns => <%= p("logstash_ingestor.s3.from_sns") %>
+    <% if_p("logstash_ingestor.s3.region") do |region_zone| %>
+    region => "<%= region_zone %>"
+    <% end %>
+    sqs_wait_time_seconds => <%= p("logstash_ingestor.s3.sqs_wait_time_seconds") %>
+    visibility_timeout => <%= p("logstash_ingestor.s3.visibility_timeout") %>
+    delete_on_success => <%= p("logstash_ingestor.s3.delete_on_success") %>
+    consumer_threads => <%= p("logstash_ingestor.s3.consumer_threads") %>
+    codec => "plain"
+  }
+  <% end.else do %>
   s3 {
     <% if_p("logstash_ingestor.s3.bucket") do |bucket| %>
       bucket => "<%= bucket %>"
@@ -14,6 +33,7 @@ input
     prefix => "<%= prefix %>"
     <% end %>
   }
+  <% end %>
 }
 
 <%

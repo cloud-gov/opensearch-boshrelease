@@ -84,7 +84,47 @@ properties:
   logstash_ingestor.s3.prefix:
     description: "prefix for aws"
     default: "20"
-    
+
+  logstash_ingestor.s3.queue:
+    description: |
+      Name of the SQS queue to consume S3 ObjectCreated notifications from
+      (logstash-input-s3-sns-sqs' "queue" option takes a queue *name*, not a
+      URL or ARN). When set, the ingestor uses the SQS-notification-driven
+      s3snssqs input instead of the polling s3 input. See
+      docs/decisions/0002-adopt-sqs-notification-driven-s3-ingestion.md.
+    default: ~
+  logstash_ingestor.s3.from_sns:
+    description: |
+      Whether the SQS queue receives S3 notifications via an SNS fan-out
+      topic (true) or directly from S3 (false). This release provisions
+      direct S3->SQS notifications (no SNS hop), so this should stay false
+      unless the upstream Terraform topology changes.
+    default: false
+  logstash_ingestor.s3.sqs_wait_time_seconds:
+    description: |
+      SQS long-poll "Receive Message Wait Time", in seconds. Should match
+      the receive_wait_time_seconds configured on the queue itself
+      (terraform module s3_bucket_sqs_notification); used by the plugin to
+      size its own shutdown wait.
+    default: 10
+  logstash_ingestor.s3.visibility_timeout:
+    description: |
+      How long (seconds) a received SQS message is hidden from other
+      consumers while this ingestor downloads and processes the referenced
+      S3 object. Should be long enough to cover a worst-case object
+      download+parse; must be <= the queue's own visibility_timeout_seconds.
+    default: 300
+  logstash_ingestor.s3.delete_on_success:
+    description: |
+      Whether to delete the source S3 object after successfully indexing
+      it. Defaults to false to preserve existing bucket retention/lifecycle
+      behavior that operators already rely on.
+    default: false
+  logstash_ingestor.s3.consumer_threads:
+    description: "Number of consumer threads the s3snssqs input should run (one SQS poller per thread)."
+    default: 1
+
+
   logstash_ingestor.relp.port:
     description: Port to listen for RELP messages
     default: 2514
