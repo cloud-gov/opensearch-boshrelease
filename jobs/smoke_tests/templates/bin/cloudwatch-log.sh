@@ -89,7 +89,7 @@ SMOKE_ID=$(LC_ALL=C; cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 32 | head -
 current_time_ms=$(date -u +%s%3N)
 
 S3_PREFIX="orgs/${ORG_GUID}/${SPACE_GUID}"
-S3_KEY="${S3_PREFIX}/$(date -u +"%Y/%m/%d/%H/%M")"
+S3_KEY="${S3_PREFIX}/$(date -u +"%Y/%m/%d/%H/%M")-${SMOKE_ID}"
 
 
 # =============================================================================

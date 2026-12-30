@@ -5,8 +5,6 @@ set -u
 
 /var/vcap/jobs/upload_opensearch_config/bin/upload-config
 
-# upload-config exits non-zero (surfacing the HTTP 4xx/5xx status code) on
-# any failed request. If we got here, every request succeeded, so there is
-# nothing left to supervise -- exit 0 so BPM/monit see a clean, completed
-# one-shot run instead of hanging indefinitely.
-exit 0
+while true; do
+  sleep 1
+done

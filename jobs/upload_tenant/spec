@@ -5,9 +5,11 @@ description: This job uploads tenants
 
 packages:
   - cf-cli-8-linux
+  - jq
 
 templates:
   bin/run.sh.erb: bin/run
+  bin/cleanup.erb: bin/cleanup
   bin/pre-start.erb: bin/pre-start
   config/admin-crt.erb: config/ssl/opensearch-admin.crt
   config/admin-pem.erb: config/ssl/opensearch-admin.pem
@@ -28,3 +30,29 @@ properties:
     description: username of the cf client
   upload_tenant.cf.client_password:
     description: password of cf client
+  upload_tenant.opensearch.index:
+    description: |
+      Base OpenSearch Dashboards saved-objects index name (matches the
+      "opensearch.index" property on the opensearch job). Used by
+      bin/cleanup to compute the per-tenant backing index name
+      ("<index>_<hash>_<sanitized tenant name>") so it can find and remove
+      orphaned tenant indices.
+    default: ".kibana"
+  upload_tenant.cleanup.enabled:
+    description: |
+      When true, running this job's errand (bin/run) finds and removes
+      OpenSearch Dashboards tenants (and their "<org>-tenant" role,
+      rolesmapping, and backing index) that no longer correspond to a live
+      `cf orgs` entry, instead of creating/updating tenants for live orgs.
+      Intended to be set true only via a dedicated ops-file applied for a
+      one-off `bosh run-errand upload_tenant` cleanup pass (see
+      opsfiles/cleanup-tenants.yml), not as a permanent manifest property,
+      so that the default errand behavior (tenant creation) is unaffected.
+    default: false
+  upload_tenant.cleanup.confirm:
+    description: |
+      When upload_tenant.cleanup.enabled is true, controls whether the
+      cleanup actually deletes orphaned tenants/roles/rolesmapping/indices
+      (true) or only reports what it would delete without making any
+      destructive calls (false, the safe default - a dry run).
+    default: false

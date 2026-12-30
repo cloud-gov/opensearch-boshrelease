@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+#
+# Finds OpenSearch Dashboards tenants whose CF org no longer exists, and
+# (with --yes) deletes their tenant, role, rolesmapping, and backing index.
+#
+# Usage:
+#   bin/cleanup         # dry run, just prints what would be deleted
+#   bin/cleanup --yes   # actually deletes
+#
+set -eu
+
+export JOB_NAME=upload_tenant
+export JOB_DIR=/var/vcap/jobs/$JOB_NAME
+export JQ_PACKAGE_DIR=/var/vcap/packages/jq
+export PATH=/var/vcap/packages/cf-cli-8-linux/bin:$JQ_PACKAGE_DIR/bin:${PATH}
+export CF_COLOR=false
+
+CA="--cacert ${JOB_DIR}/config/ssl/opensearch.ca"
+CERT="--cert ${JOB_DIR}/config/ssl/opensearch-admin.crt"
+KEY="--key ${JOB_DIR}/config/ssl/opensearch-admin.key"
+BASEURL="https://localhost:9200"
+
+<%
+  api = p("upload_tenant.cf.domain")
+  client = p("upload_tenant.cf.client_id")
+  password = p("upload_tenant.cf.client_password")
+  base_index = p("upload_tenant.opensearch.index")
+%>
+BASE_INDEX="<%= base_index %>"
+
+DRY_RUN=true
+if [ "${1:-}" == "--yes" ] || [ "${1:-}" == "--force" ]; then
+  DRY_RUN=false
+fi
+
+if $DRY_RUN; then
+  echo "=== DRY RUN: no changes will be made. Re-run with --yes to actually delete. ==="
+else
+  echo "=== LIVE RUN: orphaned tenants/roles/rolesmapping/indices WILL be deleted. ==="
+fi
+
+cf api "<%= api %>"
+cf auth "<%= client %>" "<%= password %>" --client-credentials
+
+# A tenant's data lives in an index named <base_index>_<hash>_<name>,
+# where <hash> is Java's String.hashCode() of the tenant name and <name>
+# is the tenant name lowercased with non-alphanumeric characters removed.
+# This matches how OpenSearch Security computes it internally.
+java_hashcode() {
+  local s="$1"
+  local h=0
+  local i len c
+  len=${#s}
+  for (( i = 0; i < len; i++ )); do
+    c=$(printf '%d' "'${s:$i:1}")
+    h=$(( (31 * h + c) & 0xFFFFFFFF ))
+  done
+  if (( h >= 0x80000000 )); then
+    h=$(( h - 0x100000000 ))
+  fi
+  echo "$h"
+}
+
+# Lowercase + strip non a-z0-9 characters.
+sanitize_tenant_name() {
+  local s
+  s=$(echo "$1" | tr '[:upper:]' '[:lower:]')
+  echo "$s" | sed -E 's/[^a-z0-9]+//g'
+}
+
+tenant_index_name() {
+  local tenant="$1"
+  local hash sanitized
+  hash=$(java_hashcode "$tenant")
+  sanitized=$(sanitize_tenant_name "$tenant")
+  echo "${BASE_INDEX}_${hash}_${sanitized}"
+}
+
+# A tenant is "live" if it's a current cf org, or the admin_tenant.
+LIVE_TENANTS_FILE=$(mktemp)
+trap 'rm -f "$LIVE_TENANTS_FILE"' EXIT
+
+cf orgs | tail -n +4 > "$LIVE_TENANTS_FILE"
+echo "admin_tenant" >> "$LIVE_TENANTS_FILE"
+
+echo "--- Live tenants (from cf orgs + admin_tenant):"
+cat "$LIVE_TENANTS_FILE"
+
+# Anything configured that isn't live is orphaned.
+echo "--- Fetching configured tenants from the Security API"
+CONFIGURED_TENANTS_JSON=$(curl -s ${CA} ${CERT} ${KEY} "${BASEURL}/_plugins/_security/api/tenants")
+CONFIGURED_TENANTS=$(echo "$CONFIGURED_TENANTS_JSON" | jq -r 'keys[]')
+
+ORPHANED_COUNT=0
+
+for tenant in $CONFIGURED_TENANTS; do
+  if grep -qxF "$tenant" "$LIVE_TENANTS_FILE"; then
+    continue
+  fi
+
+  ORPHANED_COUNT=$((ORPHANED_COUNT + 1))
+  role="${tenant}-tenant"
+  index_name=$(tenant_index_name "$tenant")
+
+  echo ""
+  echo "=== Orphaned tenant found: '${tenant}'"
+  echo "    role:          ${role}"
+  echo "    backing index: ${index_name}"
+
+  # Confirm the computed index actually exists before trying to delete it;
+  # a tenant can exist with no saved objects yet (index never created).
+  INDEX_HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' ${CA} ${CERT} ${KEY} -I "${BASEURL}/${index_name}")
+  if [ "$INDEX_HTTP_CODE" == "200" ]; then
+    echo "    index exists (HTTP 200)"
+  else
+    echo "    index does not exist or is inaccessible (HTTP ${INDEX_HTTP_CODE}); skipping index delete"
+    index_name=""
+  fi
+
+  if $DRY_RUN; then
+    echo "    [dry run] would DELETE tenant '${tenant}', role '${role}', rolesmapping '${role}'$( [ -n "$index_name" ] && echo ", index '${index_name}'" )"
+    continue
+  fi
+
+  echo "    Deleting rolesmapping '${role}'..."
+  curl -s -o /dev/null -w '    HTTP %{http_code}\n' -X DELETE ${CA} ${CERT} ${KEY} \
+    "${BASEURL}/_plugins/_security/api/rolesmapping/${role}"
+
+  echo "    Deleting role '${role}'..."
+  curl -s -o /dev/null -w '    HTTP %{http_code}\n' -X DELETE ${CA} ${CERT} ${KEY} \
+    "${BASEURL}/_plugins/_security/api/roles/${role}"
+
+  echo "    Deleting tenant '${tenant}'..."
+  curl -s -o /dev/null -w '    HTTP %{http_code}\n' -X DELETE ${CA} ${CERT} ${KEY} \
+    "${BASEURL}/_plugins/_security/api/tenants/${tenant}"
+
+  if [ -n "$index_name" ]; then
+    echo "    Deleting backing index '${index_name}'..."
+    curl -s -o /dev/null -w '    HTTP %{http_code}\n' -X DELETE ${CA} ${CERT} ${KEY} \
+      "${BASEURL}/${index_name}"
+  fi
+done
+
+echo ""
+if [ "$ORPHANED_COUNT" -eq 0 ]; then
+  echo "=== No orphaned tenants found. Nothing to do."
+else
+  if $DRY_RUN; then
+    echo "=== Found ${ORPHANED_COUNT} orphaned tenant(s). Re-run with --yes to delete them."
+  else
+    echo "=== Cleaned up ${ORPHANED_COUNT} orphaned tenant(s)."
+  fi
+fi
+
+exit 0

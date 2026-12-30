@@ -4,6 +4,12 @@ set -eu
 
 export JOB_NAME=upload_tenant
 export JOB_DIR=/var/vcap/jobs/$JOB_NAME
+
+<% if p("upload_tenant.cleanup.enabled") %>
+# Cleanup mode: run bin/cleanup instead of the normal tenant creation below.
+exec "${JOB_DIR}/bin/cleanup" <% if p("upload_tenant.cleanup.confirm") %>--yes<% end %>
+<% end %>
+
 export PATH=/var/vcap/packages/cf-cli-8-linux/bin:${PATH}
 export CF_COLOR=false
 
